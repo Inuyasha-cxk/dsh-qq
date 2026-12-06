@@ -59,7 +59,7 @@
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `imageCacheDir` | 空 | 收到的图片下载到哪；留空用 `<cwd>/图片缓存` |
-| `imageMaxMB` | `8` | 单张图片体积上限 |
+| `imageMaxMB` | `8` | 单张图片体积上限（收图超了就丢弃不下载；`qq_send_image` 发本地文件超了就拒发） |
 | `memeDb` | 空 | 查梗词库（`memes.db`）的路径；留空读环境变量 `DSH_QQ_MEME_DB`，两个都空则 `qq_meme` 回「没配词库」 |
 | `faceCollectHint` | 空 | 什么样的图值得收进表情包收藏；留空 = 一张都不收 |
 | `faceSendGapMs` | `90000` | 两次发图/表情之间至少隔多少毫秒；`0` = 不限 |
@@ -68,6 +68,8 @@
 | `asrPython` | `python` | 跑 ASR 脚本的 python（默认要求它在 PATH 里） |
 | `asrScript` | 空 | ASR 脚本路径；留空用插件自带的 `tools/asr.py` |
 | `asrModel` | 空 | vosk 模型目录（纯 ASCII 路径）；留空按 `VOSK_MODEL` → 插件旁 `models/` 找 |
+
+`qq_send_image` 的传图方式跟着 `wsUrl` 走，不用单独配：连的是本机回环（`127.x.x.x` / `localhost` / `::1` / `0.0.0.0`）时，`file` **原样转发**给 NapCat（路径、文件名都不动）；连的是别的地址（远程 / 另一台机器 / docker）时，路径（绝对路径）会先读出来转成 `base64://` 再发——那边看不见我们的磁盘，路径发过去是白给；http(s) 图片链接两种部署都直传，由 NapCat 自己去拉。`file` 只收绝对路径和链接，不收 base64 文本、也不认相对路径（模型侧只有绝对路径这一种来源）。
 | `asrTimeoutMs` | `60000` | 单条语音转写超时 |
 
 ## 发消息的节奏
