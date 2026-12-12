@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { ConfigSchema, listOf } from './config.js'
 import { OneBotClient } from './onebot/client.js'
 import { textSegments } from './onebot/segment.js'
+import { rememberSentId, sentIdOf } from './utils.js'
 import { SessionManager } from './session.js'
 import { createInbound, historyLine, pushHistory } from './inbound.js'
 import { appendChatLog } from './chatlog.js'
@@ -462,14 +463,16 @@ const pin = createPin({ config, logger })
       }
       try {
         const result = await client.call(action, { ...target, message: textSegments(chunks[index]) })
-        // 记下自己发的消息 id，撤回工具要用
-        const sentId = Number(result?.message_id ?? result?.data?.message_id ?? 0)
-        if (sentId > 0) record.lastSentMessageId = sentId
+        // 记下自己发的消息 id，撤回工具要用。
+        // ⚠️ 不能判 sentId > 0：QQ 的 message_id 是 int32，会溢出成负数（实测连发三条，
+        // 第二、三条就是负的）。判正数等于把「发出去了」当成「没发出去」。
+        const sentId = sentIdOf(result)
+        if (sentId !== null) rememberSentId(record, sentId)
         sentAny = true
         sentCount += 1
         // 一轮内计数：turn/end 清零（见 outbound.js）
         record._turnSends = (Number(record._turnSends) || 0) + 1
-        if (sentId > 0) lastMessageId = sentId
+        if (sentId !== null) lastMessageId = sentId
         // 真发出去了才算用掉一次主动开口的额度（回复不受影响：pending 只在主动轮有）
         wake.noteProactiveDelivered(record)
         // 2026-11-09：原来只记前 60 字。复盘 09:22「（抱住妹妹~亲）」那次才发现，脏东西常在 60 字之后，

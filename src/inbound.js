@@ -1149,8 +1149,9 @@ export function createInbound({ config, manager, logger, client, send, approval,
       }
       // 每条语音后面留这条消息的 id（issue #6）：想再听一遍 / 想拿到 wav 时，
       // 用 qq_voice 传这个 id；不传就是「这个会话最近一条语音」。
+      // 入站 id 也可能是负数（QQ 的 message_id 是 int32，会溢出），所以只判「有没有」，不判正负
       const msgId = Number(event.message_id) || 0
-      if (msgId > 0) voiceTexts = voiceTexts.map((t) => `${t}（#msg=${msgId}）`)
+      if (msgId !== 0) voiceTexts = voiceTexts.map((t) => `${t}（#msg=${msgId}）`)
     }
 
     // ── 引用提示：让 agent 知道这句话在接谁的话（被引用的原文上面已经查过了，这里不再请求）──

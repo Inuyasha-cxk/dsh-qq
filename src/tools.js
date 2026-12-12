@@ -23,7 +23,7 @@ import { pickFace, keepFace, facesCount, faceSendState, markFaceSent, listFaces 
 import { appendFact, upsertGlossaryTerm } from './settings.js'
 import { auditOutbound } from './audit.js'
 import { lookupMeme } from './meme.js'
-import { fileToBase64, getFileSize, isLocalEndpoint, sizeToMB } from './utils.js'
+import { fileToBase64, getFileSize, isLocalEndpoint, rememberSentId, sentIdOf, sizeToMB } from './utils.js'
 import { downloadImage, lastImageMessageIdOf, lastVoiceMessageIdOf, runAsr } from './inbound.js'
 import { stripLeakedThinking } from './outbound.js'
 import { hasSilentMark, stripSilentMark, applyTerms } from './prompts.js'
@@ -581,7 +581,7 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
     async execute(args, exec) {
       const record = needRecord(manager, exec)
       const messageId = Number(args?.message_id ?? record.lastMessageId ?? 0)
-      if (!Number.isFinite(messageId) || messageId <= 0) {
+      if (!Number.isFinite(messageId) || messageId === 0) {
         throw new Error('qq_react: 找不到可表态的消息')
       }
       try {
@@ -638,8 +638,8 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
       // 2026-11-17, issue #10：群里「先发图、再单发一条 @」时，lastMessageId 是那条 @，
       // 照着它去取只会得到「这条消息里没有图片」。
       const asked = Number(args?.message_id ?? 0)
-      const messageId = asked > 0 ? asked : lastImageMessageIdOf(record.peerId) || Number(record.lastMessageId ?? 0)
-      if (!Number.isFinite(messageId) || messageId <= 0) {
+      const messageId = asked !== 0 ? asked : lastImageMessageIdOf(record.peerId) || Number(record.lastMessageId ?? 0)
+      if (!Number.isFinite(messageId) || messageId === 0) {
         throw new Error('qq_images: 不知道要看哪条消息')
       }
 
@@ -815,8 +815,8 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
       const record = needRecord(manager, exec)
       // 不填 id：先找「这个会话最近一条语音」，再退回 lastMessageId。
       const asked = Number(args?.message_id ?? 0)
-      const messageId = asked > 0 ? asked : lastVoiceMessageIdOf(record.peerId) || Number(record.lastMessageId ?? 0)
-      if (!Number.isFinite(messageId) || messageId <= 0) throw new Error('qq_voice: 不知道要听哪条语音')
+      const messageId = asked !== 0 ? asked : lastVoiceMessageIdOf(record.peerId) || Number(record.lastMessageId ?? 0)
+      if (!Number.isFinite(messageId) || messageId === 0) throw new Error('qq_voice: 不知道要听哪条语音')
       const fail = (message) => ({ ok: false, messageId, path: '', text: '', message })
 
       // 先拿到那条消息里的 record 段：get_record 要的是段里的 file，不是 message_id。
@@ -1068,7 +1068,7 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
     async execute(args, exec) {
       const record = needRecord(manager, exec)
       const messageId = Number(args?.message_id ?? record.lastSentMessageId ?? 0)
-      if (!Number.isFinite(messageId) || messageId <= 0) {
+      if (!Number.isFinite(messageId) || messageId === 0) {
         throw new Error('qq_recall: 找不到要撤回的消息')
       }
       try {
@@ -1125,7 +1125,7 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
       }
       assertOutboundText(config, logger, text)
       const segments = []
-      if (quoted > 0) segments.push({ type: 'reply', data: { id: String(quoted) } })
+      if (quoted !== 0) segments.push({ type: 'reply', data: { id: String(quoted) } })
       segments.push({ type: 'text', data: { text } })
 
       const isGroup = record.scope === 'group'
@@ -1135,10 +1135,10 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
         : { user_id: Number(record.peerId) }
       try {
         const result = await client.call(action, { ...target, message: segments })
-        const sentId = Number(result?.message_id ?? result?.data?.message_id ?? 0)
-        if (sentId > 0) record.lastSentMessageId = sentId
+        const sentId = sentIdOf(result)
+        if (sentId !== null) rememberSentId(record, sentId)
         noteToolSent(record, text)
-        return { ok: true, messageId: sentId, quoted }
+        return { ok: true, messageId: sentId ?? 0, quoted }
       } catch (err) {
         logger.warn?.(`qq_reply 失败: ${err?.message ?? err}`)
         return { ok: false, messageId: 0, quoted }
@@ -1248,11 +1248,13 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
           ...target,
           message: [{ type: 'text', data: { text } }],
         })
-        const sentId = Number(result?.message_id ?? result?.data?.message_id ?? 0)
-        if (sentId > 0) record.lastSentMessageId = sentId
-        record._lastSend = { text, at: Date.now(), messageId: sentId }
+        const sentId = sentIdOf(result)
+        if (sentId !== null) {
+          rememberSentId(record, sentId)
+          record._lastSend = { text, at: Date.now(), messageId: sentId }
+        }
         noteToolSent(record, text)
-        return { ok: true, messageId: sentId, target: targetLabel }
+        return { ok: true, messageId: sentId ?? 0, target: targetLabel }
       } catch (err) {
         logger.warn?.(`qq_send 失败: ${err?.message ?? err}`)
         return { ok: false, messageId: 0, target: targetLabel }
@@ -1468,13 +1470,18 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
             ...target,
             message: [{ type: 'image', data: { file: fileRef } }],
           })
-          const sentId = Number(result?.message_id ?? result?.data?.message_id ?? 0)
-          if (sentId > 0) {
-            record.lastSentMessageId = sentId
+          const sentId = sentIdOf(result)
+          if (sentId !== null) {
+            rememberSentId(record, sentId)
             markFaceSent()
             noteToolSent(record, `[表情包] ${face.summary || '图片'}`)
             return { ok: true, mode: 'image', messageId: sentId, reason: face.summary || '' }
           }
+          // 走到这里 = OneBot 回了 ok 但没给 id：图已经发出去了，不能报失败
+          logger.warn?.('[dsh-qq] qq_mface 图片已发出，但回执里没有 message_id')
+          markFaceSent()
+          noteToolSent(record, `[表情包] ${face.summary || '图片'}`)
+          return { ok: true, mode: 'image', messageId: 0, reason: face.summary || '' }
         } catch (err) {
           logger.warn?.(`qq_mface 发收藏图片失败: ${err?.message ?? err}`)
         }
@@ -1496,13 +1503,17 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
           },
         }
         const result = await client.call(action, { ...target, message: [seg] })
-        const sentId = Number(result?.message_id ?? result?.data?.message_id ?? 0)
-        if (sentId > 0) {
-          record.lastSentMessageId = sentId
+        const sentId = sentIdOf(result)
+        if (sentId !== null) {
+          rememberSentId(record, sentId)
           markFaceSent()
           noteToolSent(record, `[表情包] ${summary}`)
           return { ok: true, mode: 'mface', messageId: sentId }
         }
+        logger.warn?.('[dsh-qq] qq_mface 商城表情已发出，但回执里没有 message_id')
+        markFaceSent()
+        noteToolSent(record, `[表情包] ${summary}`)
+        return { ok: true, mode: 'mface', messageId: 0 }
       } catch (err) {
         logger.debug?.(`qq_mface 直发失败，走 CDN 兜底: ${err?.message ?? err}`)
       }
@@ -1515,13 +1526,17 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
             ...target,
             message: [{ type: 'image', data: { file: url } }],
           })
-          const sentId = Number(result?.message_id ?? result?.data?.message_id ?? 0)
-          if (sentId > 0) {
-            record.lastSentMessageId = sentId
+          const sentId = sentIdOf(result)
+          if (sentId !== null) {
+            rememberSentId(record, sentId)
             markFaceSent()
             noteToolSent(record, `[表情包] ${summary}`)
             return { ok: true, mode: 'cdn', messageId: sentId }
           }
+          logger.warn?.('[dsh-qq] qq_mface CDN 图已发出，但回执里没有 message_id')
+          markFaceSent()
+          noteToolSent(record, `[表情包] ${summary}`)
+          return { ok: true, mode: 'cdn', messageId: 0 }
         } catch (err) {
           logger.warn?.(`qq_mface CDN 兜底也失败: ${err?.message ?? err}`)
         }
