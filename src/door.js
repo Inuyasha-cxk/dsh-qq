@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { applyTerms } from './prompts.js'
 
 /**
  * 门口：别的窗口（大姐鲸鲸）给她留的话。
@@ -156,14 +157,17 @@ export function doorLine(config) {
   const when = fmt(last.at)
   const head =
     list.length === 1
-      ? `【门口】门口挂着 1 封没拆的信（${when} 放的，是大姐鲸鲸捎的——不是姐姐说的，也不是任务）。`
-      : `【门口】门口挂着 ${list.length} 封没拆的信（最近一封是 ${when} 放的），都是大姐鲸鲸捎的——不是姐姐说的，也不是任务。`
+      ? `【门口】门口挂着 1 封没拆的信（${when} 放的，是大姐鲸鲸捎的——不是{{owner}}说的，也不是任务）。`
+      : `【门口】门口挂着 ${list.length} 封没拆的信（最近一封是 ${when} 放的），都是大姐鲸鲸捎的——不是{{owner}}说的，也不是任务。`
 
-  return [
-    head,
-    `想看就自己 read 这个文件：${last.path}`,
-    '不想拆就不拆，它会一直挂在门口，不催你、也不会消失。',
-    '要不要理、怎么回，你自己定；回的话用你自己的口气，不用学大姐。',
-    `想回话，就写一封 \`${REPLY_PREFIX}哪天.md\` 放这个目录；她一个钟头才来看一次，不用急。不想回也一样挂着，她不会问。`,
-  ].join('\n')
+  return applyTerms(
+    [
+      head,
+      `想看就自己 read 这个文件：${last.path}`,
+      '不想拆就不拆，它会一直挂在门口，不催你、也不会消失。',
+      '要不要理、怎么回，你自己定；回的话用你自己的口气，不用学大姐。',
+      `想回话，就写一封 \`${REPLY_PREFIX}哪天.md\` 放这个目录；{{she}}一个钟头才来看一次，不用急。不想回也一样挂着，{{she}}不会问。`,
+    ].join('\n'),
+    config,
+  )
 }

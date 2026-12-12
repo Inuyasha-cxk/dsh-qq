@@ -1,6 +1,6 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { stampFor } from './inject-tag.js'
-import { bedtimeRule, morningRule } from './prompts.js'
+import { bedtimeRule, morningRule, applyTerms } from './prompts.js'
 
 /**
  * 作息：睡前提醒、说晚安就休息、夜里的消息留到早上一起回。
@@ -178,7 +178,10 @@ export function createSleep({ config, manager, logger, send, getAttachments }) {
     if (st.remindedOn === dk) return ''
     st.remindedOn = dk
     logger.info?.(`[dsh-qq] ${record.label} 补一句睡前提醒（错过了 ${hmText(bed)} 那个点）`)
-    return `[插件注入·睡前提醒·不是她说的] 已经 ${hmText(cur)} 了，${hmText(bed)} 就该睡了。回她的时候顺口催一句早点休息，一句就够，别说教。`
+    return applyTerms(
+      `[插件注入·睡前提醒·不是{{she}}说的] 已经 ${hmText(cur)} 了，${hmText(bed)} 就该睡了。回{{she}}的时候顺口催一句早点休息，一句就够，别说教。`,
+      config,
+    )
   }
 
   function forget(record) {

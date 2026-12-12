@@ -106,6 +106,8 @@ export function createWake({ config, manager, logger, bridge, staggerMs }) {
         dayKey: dayKey(),
         count: 0,
         misses: 0,
+        // 仅每日首次注入完整主动提示词：记「哪天发过完整模板」，跨天自动重置。
+        promptDay: '',
         // 这一轮主动机会还在等结果：她说了一句（算数）还是选了 [SILENT]（白给）
         pending: 0,
       }
@@ -165,11 +167,16 @@ export function createWake({ config, manager, logger, bridge, staggerMs }) {
   }
 
   async function fire(record, st, silentMin, now) {
+    // 仅每日首次：看这一天的完整模板发没发过。发过就走精简版（只留情境行 + 一句照旧）。
+    const dk = dayKey(now)
+    const firstToday = st.promptDay !== dk
+    if (firstToday) st.promptDay = dk
     const base = proactiveRule(config, {
       label: record.label,
       silentMin,
       isGroup: record.scope === 'group',
       now,
+      firstToday,
     })
     // 通道回执：断线期间丢过话就先摆在她眼前，别让她对着空气继续说
     const bridgeLines = bridge?.take?.(record) ?? []

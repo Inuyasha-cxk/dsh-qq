@@ -1,7 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { readMessage } from './onebot/segment.js'
 import { rememberFaces, facesCount, facesForPrompt } from './faces.js'
-import { buildChatPrompt, faceCollectRule, IMAGE_RULES, QUOTE_DIRECTION_HINT, SHORT_RULES, SILENT_HINT } from './prompts.js'
+import { buildChatPrompt, faceCollectRule, IMAGE_RULES, QUOTE_DIRECTION_HINT, SHORT_RULES, SILENT_HINT, applyTerms } from './prompts.js'
 import { evaluateWakeTrigger, rollWakeProbability } from './wake-trigger.js'
 import { doorLine } from './door.js'
 import {
@@ -1018,7 +1018,7 @@ export function createInbound({ config, manager, logger, client, send, approval,
       // ⭐ 2026-10-25 P2：/reset 也带上交接，别让「重新来过」真把刚才聊的忘干净。
       const handoff = loadHandoffFor(record)
       const seed = handoff
-        ? ['[插件注入·这是你刚才自己留的便签·不是她说的——接着聊就行，不用从头解释]', handoff]
+        ? [applyTerms('[插件注入·这是你刚才自己留的便签·不是{{she}}说的——接着聊就行，不用从头解释]', config), handoff]
         : null
       const ok = manager.reset(record, seed)
       logger.info?.(`[dsh-qq] 收到 /reset（${label}），reset=${ok}，交接=${handoff ? '有' : '无'}`)
@@ -1351,7 +1351,7 @@ export function createInbound({ config, manager, logger, client, send, approval,
       // 主动换过会话：把上一段聊天的尾巴放最前面，让它知道刚聊到哪
       if (Array.isArray(record.swapSeed) && record.swapSeed.length > 0) {
         parts.unshift(
-          '[插件注入·你刚才自己留的便签 / 最近几句话·不是她说的——还是你，换了个地方接着聊，不是死了，是换个海洋接着游，不用从头解释]',
+          '[插件注入·你刚才自己留的便签 / 最近几句话·不是{{she}}说的——还是你，换了个地方接着聊，不是死了，是换个海洋接着游，不用从头解释]',
           ...record.swapSeed,
           '[刚才那段聊到这里]',
           '',
@@ -1389,7 +1389,10 @@ export function createInbound({ config, manager, logger, client, send, approval,
     if (doorNotice) parts.unshift(doorNotice, '')
 
     // 2026-11-17（issue #10）：parts 里可能夹着图片块数组，拼成 content 数组再往下走。
-    const body = joinContent(parts)
+    // 2026-11-17（issue #10）：parts 里可能夹着图片块数组，拼成 content 数组再往下走。
+    // 2026-12-06：拼装前把指用户的称呼 / 代词占位符换成配置值（SHORT_RULES、door、桥回执等
+    // 都是带着 {{owner}}/{{she}} 占位符进来的），只处理字符串项，图片块原样留下。
+    const body = joinContent(parts.map((p) => (typeof p === 'string' ? applyTerms(p, config) : p)))
 
     logger.info?.(`[dsh-qq] ← ${label}: ${(info.text || '[图片]').slice(0, 60)}`)
 

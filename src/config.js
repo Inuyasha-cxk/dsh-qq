@@ -120,6 +120,21 @@ export const ConfigSchema = Schema.object({
   ownerLabel: Schema.string()
     .default('主人')
     .description('群聊里怎么称呼这位主人，例如「老板」「老大」；默认「主人」'),
+  // 2026-12-06：提示词里硬编码的称呼/性别代词抽出来，走设置页配置。
+  // 只影响「发给模型的提示词文字」，不动 ownerLabel（那个管群聊标签和信封）。
+  ownerTerm: Schema.string()
+    .default('姐姐')
+    .description(
+      '私聊提示词里怎么称呼对方（你）。默认「姐姐」；改了之后所有内置提示词里指「你」的称呼和第三人称会跟着变',
+    ),
+  ownerPronoun: Schema.string()
+    .default('她')
+    .description('提示词里指代对方（你）的第三人称代词，默认「她」；可填「他」「TA」等'),
+  selfTerm: Schema.string()
+    .default('本姑娘')
+    .description(
+      '提示词里模型自称的口吻词，默认「本姑娘」（如「本姑娘明天还在」）；可填「本大爷」「小的」等',
+    ),
   directPrompt: Schema.string()
     .default('')
     .description('私聊时追加到每条投递文字最前面的补充指令（内置聊天规矩在 preset 里，这里放你自己的）'),
@@ -355,6 +370,22 @@ export const ConfigSchema = Schema.object({
   proactiveGroupEnabled: Schema.boolean()
     .default(true)
     .description('群聊里也参与主动开口（冷场冒泡）。false = 只对私聊主动，群里只在被叫时开口'),
+  // 2026-12-06：主动机会提示词的自定义与精简。
+  // 只覆盖「三条硬规矩」及之后那段（顶部的动态情境行「安静了 X 分钟 / 现在是深夜」写死，
+  // 不给人改——那几行是每轮现算的事实，改坏了它不知道为什么这时候找它）。
+  proactiveCustomPromptEnabled: Schema.boolean()
+    .default(false)
+    .description('主动机会用自定义提示词替代内置的「三条硬规矩」及之后那段；关着用内置模板'),
+  proactiveCustomPrompt: Schema.string()
+    .default('')
+    .description(
+      '自定义主动机会提示词（只有打开 proactiveCustomPromptEnabled 才生效）。只写「三条硬规矩」开始往后的部分，开头的「安静了 X 分钟 / 现在是…」由插件自动生成，不要自己写',
+    ),
+  proactiveFirstOnly: Schema.boolean()
+    .default(false)
+    .description(
+      '仅每日首次注入完整主动提示词：当天第一次主动机会发完整模板，之后只发精简版（情境行 + 「规矩照旧」）。省 token，也少照着模板复述',
+    ),
 
   // ── 作息（睡前提醒 / 晚安静默 / 夜里消息留到早上） ──
   sleepMode: Schema.boolean()
