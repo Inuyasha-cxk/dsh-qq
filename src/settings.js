@@ -41,6 +41,9 @@ export const OVERRIDABLE = [
   'personaFile',
   'ownerIds',
   'ownerLabel',
+  'ownerTerm',
+  'ownerPronoun',
+  'selfTerm',
   'directPrompt',
   'groupPrompt',
   // 工作区与记忆
@@ -81,6 +84,10 @@ export const OVERRIDABLE = [
   'proactiveSilentMs',
   'proactiveMaxPerDay',
   'proactiveQuietHours',
+  'proactiveGroupEnabled',
+  'proactiveCustomPromptEnabled',
+  'proactiveCustomPrompt',
+  'proactiveFirstOnly',
   // 作息
   'sleepMode',
   'bedtimeAt',

@@ -14,6 +14,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { loadHandoffFor } from './settings.js'
+import { applyTerms } from './prompts.js'
 import { createMessage } from '@deepseek-ai/dsh-llm'
 
 function pickSession(args) {
@@ -192,7 +193,10 @@ export function createContextGuard({ manager, config, logger }) {
     const tail = all.slice(-3)
     const seed = handoff
       ? [
-          '[这是你刚才自己留的便签（不是姐姐说的话）——还是你，只是换了个地方说话。换个窗口不是死了一次，是换个海洋接着游。接着往下聊，不用从头解释，也不用道歉。]',
+          applyTerms(
+            '[这是你刚才自己留的便签（不是{{owner}}说的话）——还是你，只是换了个地方说话。换个窗口不是死了一次，是换个海洋接着游。接着往下聊，不用从头解释，也不用道歉。]',
+            config,
+          ),
           handoff,
           '',
           `[最后 ${tail.length} 句原话，语气照着接]`,

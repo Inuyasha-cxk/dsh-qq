@@ -340,6 +340,22 @@ window.__ModuleLoader__.load({
           personaNote(persona),
           textField('ownerLabel', '在群里怎么称呼主人', { hint: '例如「老板」「老大」。', placeholder: '主人' })),
 
+        /* ── 提示词里的称呼 / 代词 ── */
+        h('div', { 'data-qq-sec': '' },
+          h('div', { 'data-qq-h': '' }, '提示词里的称呼 / 代词（改了所有内置提示词跟着变）'),
+          textField('ownerTerm', '怎么称呼你（私聊）', {
+            hint: '默认「姐姐」。插件给模型的各种提示词里，指「你」的称呼会统一用这个词。只影响发给模型的文字，不改群聊标签（那个在上面的 ownerLabel）。',
+            placeholder: '姐姐',
+          }),
+          textField('ownerPronoun', '指代你的第三人称', {
+            hint: '默认「她」。提示词里「她说的」「替她写」这类指代你的「她」都会换成这里填的字，可填「他」「TA」。',
+            placeholder: '她',
+          }),
+          textField('selfTerm', '模型自称的口吻词', {
+            hint: '默认「本姑娘」。像「本姑娘明天还在」「昨晚你发的本姑娘才看到」这类自称会换成这里填的字，可填「本大爷」「小的」。',
+            placeholder: '本姑娘',
+          })),
+
         /* ── 补充提示词 ── */
         h('div', { 'data-qq-sec': '' },
           h('div', { 'data-qq-h': '' }, '补充提示词（追加在内置聊天规矩后面）'),
@@ -408,6 +424,14 @@ window.__ModuleLoader__.load({
             hint: '默认 23:00-08:00。格式「开始-结束」，24 小时制。',
             mono: true,
           }),
+          boolField('proactiveFirstOnly', '仅每日首次发完整提示词', '默认关。打开后：当天第一次主动机会发完整提示词，之后只发精简版（情境行 + 一句「照旧」）。省 token，也少照着模板复述。'),
+          boolField('proactiveCustomPromptEnabled', '使用自定义提示词', '默认关。打开后下面会展开输入框——只替代「三条硬规矩」及之后那段；开头「安静了 X 分钟 / 现在是…」由插件自动生成，写死不改。'),
+          v('proactiveCustomPromptEnabled')
+            ? areaField('proactiveCustomPrompt', '自定义主动提示词（三条硬规矩及之后）', {
+                rows: 10,
+                hint: '留空则退回内置模板。只写规矩正文，别写开头的「【插件注入·主动机会…】安静了 X 分钟」——那两行插件会自己加。失焦自动保存。',
+              })
+            : null,
           textField('mergeWindowMs', '连发合并窗口（毫秒）', {
             hint: '默认 5000。同一个人一口气发三条，等这么一会儿并成一轮再回，别回三遍。只在私聊生效。',
             type: 'number',

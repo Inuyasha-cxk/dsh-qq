@@ -37,6 +37,8 @@ export function humanSpan(ms) {
   return rm > 0 ? `${h} 小时 ${rm} 分钟` : `${h} 小时`
 }
 
+import { applyTerms } from './prompts.js'
+
 export function createBridge({ config, logger, manager }) {
   const enabled = () => config?.bridgeReceipt !== false
   // 启动时当作通的：第一次连上不算「恢复」，只有断过再连上才算。
@@ -127,7 +129,7 @@ export function createBridge({ config, logger, manager }) {
 
     if (ups.length > 0) {
       const dur = Math.max(...ups.map((n) => Number(n.dur) || 0))
-      out.push(`[插件注入·通道回执·不是她说的] 你和 QQ 之间的连接断过 ${dur > 0 ? humanSpan(dur) : '一小会儿'}，刚刚恢复。`)
+      out.push(`[插件注入·通道回执·不是{{she}}说的] 你和 QQ 之间的连接断过 ${dur > 0 ? humanSpan(dur) : '一小会儿'}，刚刚恢复。`)
     }
     if (guards.length > 0) {
       // 2026-11-15：伪造注入被输出闸拦下。跟「通道断了」分开说 ——
@@ -140,29 +142,29 @@ export function createBridge({ config, logger, manager }) {
       if (kinds.size === 1 && kinds.has('current')) why = '那是你照着刚收到的那条抄的，不是插件让你说的'
       else if (kinds.size === 1 && kinds.has('stale')) why = '那是你从更早的历史里翻出来的旧注入，这一轮插件没钉过它'
       out.push(
-        `[插件注入·输出闸·不是她说的] 你刚才在正文里自己写了一段系统注入标记（${heads}）——${why}，已经拦下、没发出去。`,
+        `[插件注入·输出闸·不是{{she}}说的] 你刚才在正文里自己写了一段系统注入标记（${heads}）——${why}，已经拦下、没发出去。`,
       )
       out.push(
-        '[插件注入·输出闸·不是她说的] 真正的「【插件注入·#码·…】」只会出现在你收到的消息里，不会从你嘴里出来；要说话就直接说，别带标记，也别照抄这句回执的格式。',
+        '[插件注入·输出闸·不是{{she}}说的] 真正的「【插件注入·#码·…】」只会出现在你收到的消息里，不会从你嘴里出来；要说话就直接说，别带标记，也别照抄这句回执的格式。',
       )
     }
     if (total > 0) {
       const reason = fails[fails.length - 1]?.reason ?? '未知原因'
       if (total === 1 && fails.length === 1) {
-        out.push(`[插件注入·通道回执·不是她说的] 你刚才那句话没送出去（原因：${reason}）：`)
+        out.push(`[插件注入·通道回执·不是{{she}}说的] 你刚才那句话没送出去（原因：${reason}）：`)
       } else {
         out.push(
           ups.length > 0
-            ? `[插件注入·通道回执·不是她说的] 这段断线期间，你有 ${total} 句话没能送出去：`
-            : `[插件注入·通道回执·不是她说的] 你有 ${total} 句话没能送出去（最后一次失败原因：${reason}）：`,
+            ? `[插件注入·通道回执·不是{{she}}说的] 这段断线期间，你有 ${total} 句话没能送出去：`
+            : `[插件注入·通道回执·不是{{she}}说的] 你有 ${total} 句话没能送出去（最后一次失败原因：${reason}）：`,
         )
       }
       const listed = fails.slice(0, MAX_FAILS)
       for (const f of listed) out.push(`  ·「${f.text}」`)
       if (total > listed.length) out.push(`  ·（还有 ${total - listed.length} 句没列出来）`)
-      out.push('[插件注入·通道回执·不是她说的] 这是通道断了，不是对方不理你 —— 这些内容对方那边一个字都没收到。')
+      out.push('[插件注入·通道回执·不是{{she}}说的] 这是通道断了，不是对方不理你 —— 这些内容对方那边一个字都没收到。')
     }
-    return out
+    return out.map((line) => applyTerms(line, config))
   }
   return { noteSendFailure, noteSelfInjection, markDown, markUp, take, isUp: () => up, humanSpan }
 }

@@ -66,6 +66,13 @@ export class SessionManager {
   #seedByKey = new Map() // basePeerKey -> 下一代的交接 seed（换会话时留下）
   #ready = new Map() // 已铺好的会话目录（避免每次 attach 都 mkdir）
   #sweeper = null
+  // 恢复只从 WS open 一处触发（冷启动也必走 open），但 NapCat 重连时 open 可能连续来几次。
+  // 一个「进行中」标志就够：正在恢复时后到的 open 直接跳过，不必排队。
+  #restoring = false
+  // 逐 peer 串行仍要留：open 恢复与入站消息可能同时 obtain 同一 peer，
+  // 而 obtain() 的「内存命中检查 → await #attach → 写表」之间有 await 空隙，
+  // 不排队的话两次都会跳过命中检查、各建一个壳 → wake 重复触发。
+  #obtainLocks = new Map()
 
   constructor({ agents, selfId, config, logger, home = '' }) {
     this.agents = agents
@@ -123,6 +130,68 @@ export class SessionManager {
   }
 
   /**
+   * 启动 / WS 重连后把账本里的会话拉回内存（方案 2）。
+   *
+   * 病：重启时 #records 被清空，而主动说话 wake.tick() 只遍历 manager.list()。
+   * 没人发新消息重建会话的话，这一层就永远看不见它 —— 表现为「机器人整天不主动开口」。
+   * 账本 session-state.json 记着每一路 (scope/peerId → sessionId)，这里按它逐路 obtain()：
+   * obtain() 内部会按 key 查账本取回原本的 sessionId 去 resume，接回的是原来那个会话，
+   * 不会另开空壳；内存命中时 obtain() 只是刷新 lastActive，所以重复调用也安全。
+   */
+  async restoreFromLedger({ limit = 0 } = {}) {
+    if (this.closed || this.#restoring) return 0
+    this.#restoring = true
+    try {
+      const { sessions } = this.sessionState.all()
+      const entries = Object.entries(sessions || {})
+      if (limit > 0 && entries.length > limit) entries.length = limit
+
+      // 私聊白名单闸门：allowlist 模式下别把不在名单里的人拉回来主动搭话
+      const allowRaw = this.config?.privateAllow
+      const allow =
+        String(this.config?.privateMode ?? 'allowlist') === 'allowlist'
+          ? new Set(
+              (Array.isArray(allowRaw) ? allowRaw : String(allowRaw ?? '').split(/[,，\s]+/))
+                .map((x) => String(x ?? '').trim())
+                .filter(Boolean),
+            )
+          : null
+
+      let n = 0
+      for (const [key, sessionId] of entries) {
+        if (this.closed) break
+        // key 形如 qq:<selfId>:private:<peerId>@iso#1；@iso / #n 都是后缀，解析时去掉
+        const raw = String(key).replace(/#\d+$/, '').replace(/@iso$/, '')
+        const m = /^qq:[^:]+:(private|group):(.+)$/.exec(raw)
+        if (!m) continue
+        const [, scope, peerId] = m
+        if (scope === 'private' && allow && !allow.has(peerId)) continue
+        // 严格去重：账本里同一个 peer 可能残留多条历史键；只要内存里已经有这一路
+        // （可能是上一次恢复、也可能是刚到的入站消息建的），就绝不再 obtain。
+        // 去重要看「这一路在不在内存」，用 scope+peerId 反查，而不是账本里的旧 sessionId；
+        // 否则账本残留多条同 peer 键时，find(sessionId) 会漏判，重复建壳。
+        if (this.findByPeer(scope, peerId)) continue
+        try {
+          await this.obtain({
+            scope,
+            peerId,
+            label: scope === 'group' ? `群 ${peerId}` : `私聊 ${peerId}`,
+          })
+          n += 1
+        } catch (err) {
+          this.logger.warn?.(
+            `[dsh-qq] 从账本拉回会话失败 ${key} → ${String(sessionId).slice(0, 8)}:`,
+            err?.message ?? err,
+          )
+        }
+      }
+      return n
+    } finally {
+      this.#restoring = false
+    }
+  }
+
+  /**
    * 按 Agent 实例反查记录。
    * `user-questions/request` 的 waterfall 里给的就是 Agent 实例，拿不到可靠的 sessionId 时靠它认人。
    */
@@ -137,7 +206,10 @@ export class SessionManager {
   /** 按 scope + peerId 找到记录（不算新建）。 */
   findByPeer(scope, peerId) {
     const baseKey = this.#baseKey(scope, peerId)
-    const id = this.#byPeer.get(baseKey) ?? this.#byPeer.get(`${baseKey}#${this.#gens.get(baseKey) ?? 0}`)
+    // 内存 #gens 在冷启动时是空的，代数只记在磁盘账本里（见 obtain() 里的取法）；
+    // 原来这里回退到 0，于是重启后带 #1 的记录查不到 → 恢复/重复 obtain 会再建一个壳。
+    const gen = this.#gens.get(baseKey) ?? this.sessionState.gen(baseKey)
+    const id = this.#byPeer.get(baseKey) ?? this.#byPeer.get(`${baseKey}#${gen}`)
     return id ? (this.#records.get(id) ?? null) : null
   }
 
@@ -193,8 +265,32 @@ export class SessionManager {
     this.injectState.mark(record.sessionId)
   }
 
-  /** 按 scope + peerId 拿一个可用的会话记录，必要时新建。 */
+  /**
+   * 按 scope + peerId 拿一个可用的会话记录，必要时新建。
+   *
+   * 2026-12-05 修：同一 peer 的 obtain 串行。原来的「内存命中检查 → await #attach
+   * → 写 #records/#byPeer」之间 await 会让两路恢复（启动 + 重连）都跳过命中检查、
+   * 各自 resume 失败后建两个壳，账本写成新 id，内存里出现两条同 peer 记录，
+   * wake.tick() 因而重复触发。按 peer 排队后，第二路进来时第一路已经写好表，
+   * obtainUnlocked 的命中检查直接返回同一条记录。
+   */
   async obtain({ scope, peerId, label }) {
+    const lockKey = `${scope}:${peerId}`
+    const prev = this.#obtainLocks.get(lockKey) ?? Promise.resolve()
+    // 我的这一轮：等 prev 跑完才动手；链上记录我完成的时间点
+    const mine = prev.then(() => this.obtainUnlocked({ scope, peerId, label }))
+    const tail = mine.catch(() => {}) // 失败不让链断
+    this.#obtainLocks.set(lockKey, tail)
+    try {
+      return await mine
+    } finally {
+      // 没有新来者排在我后面时清掉，别让 Map 无限涨
+      if (this.#obtainLocks.get(lockKey) === tail) this.#obtainLocks.delete(lockKey)
+    }
+  }
+
+  /** obtain 的实际实现；调用方必须保证同一 peer 不并发进来。 */
+  async obtainUnlocked({ scope, peerId, label }) {
     if (this.closed) throw new Error('dsh-qq 已停止')
     const baseKey = this.#baseKey(scope, peerId)
     const gen = this.#gens.get(baseKey) ?? this.sessionState.gen(baseKey)

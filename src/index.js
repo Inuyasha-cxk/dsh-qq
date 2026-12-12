@@ -300,6 +300,10 @@ export function apply(ctx, config) {
   const manager = new SessionManager({ agents, selfId, config, logger, home: homeDirOf(ctx, logger) })
   manager.start()
 
+  // 会话恢复只在 WS open 回调里做：冷启动必然走 open（client.start → #connect → emit('open')），
+  // 所以启动时不用单独再调一次。原来启动处 + open 两处并发抢同一 peer，曾建出两个壳、
+  // 导致 wake 重复触发；只保留 open 一处，从源头消掉这个竞态。
+
   // 通道回执：断线 / 发送失败要让她知道（见 bridge.js 顶部那段起因）
   const bridge = createBridge({ config, logger, manager })
 const pin = createPin({ config, logger })
@@ -562,6 +566,15 @@ const pin = createPin({ config, logger })
       }
     } catch (err) {
       logger.warn('获取登录账号失败，请手动填 selfId:', err?.message ?? err)
+    }
+    // 会话恢复只在这一处做（冷启动也必然走到 open）。放在 get_login_info 之后，
+    // 是为了让没写死 selfId 时 manager.selfId 已经确定、账本 key 才对得上。
+    // 这个回调本身是异步的，await 不会挡住连接；只是为了拿到「拉回了几个」打一行日志。
+    try {
+      const n = await manager.restoreFromLedger()
+      if (n > 0) logger.info?.(`[dsh-qq] 按会话账本拉回 ${n} 个会话（主动说话可见）`)
+    } catch (err) {
+      logger.warn?.('[dsh-qq] 会话账本恢复失败:', err?.message ?? err)
     }
   })
 
