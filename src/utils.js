@@ -91,3 +91,36 @@ export async function fileToBase64(file) {
     throw new Error(`读不出来这个文件：${err?.message ?? err}`)
   }
 }
+
+/**
+ * 从 OneBot 的发送回执里取 message_id，取不到返回 null。
+ *
+ * ⚠️ **不能拿「id > 0」当成功判据**。NapCat / QQ 的 message_id 是 int32，
+ * 会溢出成负数——实测同一账号连续发三条，第二条起就是负数：
+ *
+ *   #1 message_id=217576539   #2 message_id=-664014096   #3 message_id=-1536063450
+ *
+ * 原来的 `Number(...) > 0` 于是把「已经发出去的图」判成失败，
+ * 模型收到的回执是「收藏的图片发不出去」，可她那边明明收到了。
+ * 现在只区分「有没有 id」，正负都算成功。
+ *
+ * @param {any} result  client.call() 的 resolve 值（可能已经剥过一层 data）
+ * @returns {number|null}
+ */
+export function sentIdOf(result) {
+  const raw = result?.message_id ?? result?.data?.message_id
+  if (raw === undefined || raw === null || raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * 把发出去的消息记到会话记录上（撤回工具要用）。
+ * 跟 sentIdOf 配套：负数也是合法 id，照样记。
+ */
+export function rememberSentId(record, id) {
+  if (!record || id === null || id === undefined) return
+  const n = Number(id)
+  if (!Number.isFinite(n)) return
+  record.lastSentMessageId = n
+}
