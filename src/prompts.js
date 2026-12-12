@@ -554,21 +554,88 @@ export function faceCollectRule(config) {
  * 跟被动回复最大的区别：没有任何人「在跟你说话」，所以必须把「为什么这时候找你」讲清楚，
  * 同时**明确允许它不说** —— 不然每一轮它都会硬憋一句出来，变成定点播报。
  */
+
+/** 距某个时刻多久了（给主动机会那行用）。只到「多久前」，不换算钟点——模型不用自己做减法。 */
+export function agoOf(ms) {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n < 0) return ''
+  if (n < 60_000) return '刚刚'
+  const mins = Math.round(n / 60_000)
+  if (mins < 60) return `${mins} 分钟前`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours} 个小时前`
+  return `${Math.round(hours / 24)} 天前`
+}
+
+/**
+ * 「距上次对话过了 X 分钟（你 N 分钟前说过话，TA M 分钟前说过话）」
+ *
+ * 括号里是谁说得近谁在前 —— 读的人一眼就能看到「最后是谁在说」。
+ * 两方都没有（刚重启、还没往来过）时整段括号不出，只留前半句。
+ *
+ * @param {number} gapMs  距最后一次对话多久（真实间隔，不是静默阈值）
+ * @param {number|null} peerAt  对方最后发言时间戳
+ * @param {number|null} selfAt  自己最后发言时间戳
+ * @param {boolean} isGroup  群聊里对方统称「其他人」（群里可能很多人在说，叫名字会含糊）
+ * @param {number} nowMs  当前时刻（由调用方传入，别在函数里取 Date.now —— 测试要控制时间）
+ */
+function lastTalkLine(gapMs, peerAt, selfAt, isGroup, nowMs) {
+  const peerWord = isGroup ? '其他人' : '{{she}}'
+  const peerMs = peerAt ? nowMs - Number(peerAt) : null
+  const selfMs = selfAt ? nowMs - Number(selfAt) : null
+  const peerAgo = peerMs !== null && peerMs >= 0 ? agoOf(peerMs) : ''
+  const selfAgo = selfMs !== null && selfMs >= 0 ? agoOf(selfMs) : ''
+
+  const bits = []
+  if (peerAgo && selfAgo) {
+    // 谁近谁在前；同一秒时先列对方（他刚说完，更该提）
+    if (selfMs < peerMs) bits.push(`你 ${selfAgo}说过话`, `${peerWord} ${peerAgo}说过话`)
+    else bits.push(`${peerWord} ${peerAgo}说过话`, `你 ${selfAgo}说过话`)
+  } else if (peerAgo) {
+    bits.push(`${peerWord} ${peerAgo}说过话`)
+  } else if (selfAgo) {
+    bits.push(`你 ${selfAgo}说过话`)
+  }
+
+  const head = `距上次对话过了 ${Math.max(1, Math.round(gapMs / 60_000))} 分钟`
+  return bits.length > 0 ? `${head}（${bits.join('，')}），` : `${head}，`
+}
+
 export function proactiveRule(
   config,
-  { label = '', silentMin = 0, isGroup = false, now = new Date(), firstToday = true } = {},
+  {
+    // label 目前不进文案（群聊也去掉了群号标签，私聊里对着一个人说话，标签是冗余的），
+    // 但调用方还在传，留着参数方便以后按需用。
+    label = '',
+    silentMin = 0,
+    isGroup = false,
+    now = new Date(),
+    firstToday = true,
+    gapMs = null,
+    peerAt = null,
+    selfAt = null,
+  } = {},
 ) {
   const hour = now.getHours()
   const period =
     hour < 6 ? '深夜' : hour < 11 ? '上午' : hour < 14 ? '中午' : hour < 18 ? '下午' : hour < 23 ? '晚上' : '深夜'
   const clock = `${String(hour).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  // 顶部两行是「每轮现算的事实」：安静了多久、现在什么时段。这两行写死，
-  // 不随自定义提示词改——模型靠它们知道「为什么这时候找它」。
+  // 顶部两行是「每轮现算的事实」：距上次对话多久、双方各多久前说过话、现在什么时段。
+  // 这几行写死，不随自定义提示词改——模型靠它们知道「为什么这时候找它」。
+  //
+  // ⚠️ 第一行用「真实间隔」而不是 silentMin：silentMin 来自 record.lastActive，
+  // 上一轮主动机会也会刷新它，于是出现「已经安静了 5 分钟」但实际四十分钟没聊的矛盾。
+  // silentMin 只负责「要不要触发」，文案里讲的是事实。
+  // gapMs 没给（null/undefined/非数字）时退回 silentMin 换算 —— 注意不能直接 Number(gapMs)，
+  // 那会把 null 变成 0（Number(null) === 0），于是文案永远写「过了 1 分钟」。
+  const hasGap = gapMs !== null && gapMs !== undefined && Number.isFinite(Number(gapMs))
+  const gap = hasGap ? Math.max(0, Number(gapMs)) : Math.max(0, Number(silentMin) || 0) * 60_000
+  const nowMs = now.getTime()
   const header = [
-    `【插件注入·主动机会·不是{{she}}说的】${label || '这个会话'}已经安静了 ${silentMin} 分钟，现在是${period}（${clock}）。`,
+    `【插件注入·主动机会·不是{{she}}说的】${lastTalkLine(gap, peerAt, selfAt, isGroup, nowMs)}现在是${period}（${clock}）。`,
     isGroup
-      ? '群里没人说话。想说就随口起个头；不用先猜{{she}}在忙（{{owner}}说的：想说就先发），没人接也很正常。'
-      : '对方有一阵子没动静了。想说就随口说一句；不用先猜{{she}}在忙（{{owner}}说的：想说就先发），发出去没人应也很正常。',
+      ? '群里没人说话。想说就随口起个头；不用先猜其他人在忙（{{owner}}说的：想说就先发），没人接也很正常。'
+      : '想说就说不用先猜{{she}}在忙（{{owner}}说的：想说就先发），发出去没人应也很正常。',
   ]
 
   // 2026-11-12 18:30 精简：原来 10 条 bullet、1300 字，里面塞着「2026-10-28 13:xx 那次就是这样」

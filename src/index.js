@@ -337,6 +337,9 @@ const pin = createPin({ config, logger })
   function noteSelfSaid(record, said) {
     const text = String(said ?? '').trim()
     if (!record || !text) return
+    // 自己的最后发言时刻（主动机会那行事实要用）。正文发送和所有工具外发都汇到这里，
+    // 所以只记这一处就覆盖了全部发信路径。
+    record.lastSelfAt = Date.now()
     const selfName = manager.selfName || '机器人'
     const entry = historyLine(null, text, { isSelf: true, selfName })
     pushHistory(record, entry, config.historyLimit)

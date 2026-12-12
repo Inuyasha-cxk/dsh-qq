@@ -347,7 +347,7 @@ const ACTION_ONLY_RE = /^[（(][^（()）]{1,40}[）)]$/
  * 留着只会让它照着再演一遍。前面已经写出来的真话保留。
  */
 const INJECT_ECHO_RE =
-  /【[^】]*主动机会[^】]*】|已经安静了\s*\d+\s*分钟|\[\s*现在是\s*(?:19|20)\d\d[-年]|<system-reminder>/i
+  /【[^】]*主动机会[^】]*】|已经安静了\s*\d+\s*分钟|距上次对话过了\s*\d+\s*分钟|\[\s*现在是\s*(?:19|20)\d\d[-年]|<system-reminder>/i
 
 export function cutAtDialogueScript(text, { proactive = false } = {}) {
   if (text == null) return text

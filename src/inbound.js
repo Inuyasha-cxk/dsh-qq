@@ -976,6 +976,10 @@ export function createInbound({ config, manager, logger, client, send, approval,
     // ── 私聊：短附和不为它单开一轮（2026-11-06）──
     // 刚聊过 5 分钟内、这句只是「嗯/哦/好」这种语气词、又没有图没有引用：记进 backlog，
     // 等下一句真的话一起投。没回合就没有排练场——这是拦「自我推演」最有效的一刀。
+    //
+    // ⚠️ 不进轮 ≠ 不算「她说过话」：主动机会那行事实要的是「TA 多久前说过话」。
+    // 她回了个「嗯」然后安静二十分钟，文案却说「TA 一小时前说过话」，那是错的。
+    // 所以这里也记一笔（会话在内存里就用现成的，不在就先别为记账去建壳）。
     if (
       !isGroup &&
       !isReplay &&
@@ -987,6 +991,8 @@ export function createInbound({ config, manager, logger, client, send, approval,
       Date.now() - (lastTurnAt.get(peerId) ?? 0) < 5 * 60_000
     ) {
       keepBacklog(peerId, historyLine(sender, info.text || '', ownerInfo))
+      const live = manager.findByPeer(scope, peerId)
+      if (live) live.lastMessageAt = Date.now()
       logger.info?.(`[dsh-qq] ${label} 私聊短附和「${info.text}」，不开轮，攒着等下一条`)
       return
     }
@@ -1001,6 +1007,19 @@ export function createInbound({ config, manager, logger, client, send, approval,
 
     // ── 先看这句是不是在回答一条待审批的请求；是的话就吃掉，不投给 Agent ──
     const rawText = (info.text || '').trim()
+    // 斜杠命令在下面几个分支里 return 掉，不打搅 Agent；但「她说过话」这件事要记 ——
+    // 只是指令类（/reset、/status…）不算，那是操作，不是聊天。审批/问答的回复算。
+    const cmd = rawText.toLowerCase().replace(/[／]/g, '/').trim()
+    const isCommand =
+      cmd === '/reset' || cmd === '#reset' || cmd === '/new' || cmd === '#new' ||
+      cmd === '/status' || cmd === '#status' ||
+      cmd === '/cwd' || cmd === '#cwd' ||
+      cmd === '/help' || cmd === '#help'
+
+    // 先记下「上一条」是什么时候 —— 下面 gapNote 要用旧的那个；之后再更新。
+    const prevMessageAt = record.lastMessageAt ?? null
+    if (!isCommand) record.lastMessageAt = Date.now()
+
     if (rawText && approval?.tryResolve?.(record, rawText)) {
       logger.info?.(`[dsh-qq] 已消化审批回复 ${label}`)
       return
@@ -1013,7 +1032,6 @@ export function createInbound({ config, manager, logger, client, send, approval,
     }
 
     // ── 斜杠命令不打搅 Agent（全角斜杠「／」、前后空格都认）──
-    const cmd = rawText.toLowerCase().replace(/[／]/g, '/').trim()
     if (cmd === '/reset' || cmd === '#reset' || cmd === '/new' || cmd === '#new') {
       // ⭐ 2026-10-25 P2：/reset 也带上交接，别让「重新来过」真把刚才聊的忘干净。
       const handoff = loadHandoffFor(record)
@@ -1064,9 +1082,8 @@ export function createInbound({ config, manager, logger, client, send, approval,
     record.lastSenderId = Number(event.user_id) || record.lastSenderId || null
     record.lastSenderName = senderName
     record.lastMessageId = Number(event.message_id) || record.lastMessageId || null
-    // 先记下「上一条」是什么时候，再更新自己 —— 下面算「隔了多久」要用旧的那个
-    const prevMessageAt = record.lastMessageAt ?? null
-    record.lastMessageAt = Date.now()
+    // 注：lastMessageAt / prevMessageAt 已经在上面（审批与命令分支之前）处理过了，
+    // 这里不能再写一遍 —— 否则 prevMessageAt 会等于「现在」，gapNote 永远算不出间隔。
     if (record.lastSenderName) record.label = label
 
     // ── 图片：走宿主原生附件，作为内容块随这一轮投递 ──
@@ -1180,6 +1197,8 @@ export function createInbound({ config, manager, logger, client, send, approval,
         record.lastSenderName = prev.lastSenderName ?? null
         record.lastMessageId = prev.lastMessageId ?? null
         record.lastMessageAt = prev.lastMessageAt ?? null
+        // 主动机会那行事实要用：换壳之后「双方最后说话的时刻」照样得跟着走
+        record.lastSelfAt = prev.lastSelfAt ?? null
       }
     }
 

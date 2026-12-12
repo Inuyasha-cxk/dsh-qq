@@ -171,12 +171,22 @@ export function createWake({ config, manager, logger, bridge, staggerMs }) {
     const dk = dayKey(now)
     const firstToday = st.promptDay !== dk
     if (firstToday) st.promptDay = dk
+    // 真实间隔：从「双方最后一次说话」算，不是 silentMin。
+    // silentMin 来自 max(st.lastAt, record.lastActive)，而 lastActive 连上一轮主动机会都会刷新，
+    // 于是会出现「安静了 5 分钟」但其实四十分钟没人说话 —— 文案里要讲事实，不用那个数。
+    const peerAt = Number(record?.lastMessageAt) || null
+    const selfAt = Number(record?.lastSelfAt) || null
+    const lastTalkAt = Math.max(peerAt || 0, selfAt || 0)
+    const gapMs = lastTalkAt > 0 ? now.getTime() - lastTalkAt : Math.max(0, Number(silentMin) || 0) * 60_000
     const base = proactiveRule(config, {
       label: record.label,
       silentMin,
       isGroup: record.scope === 'group',
       now,
       firstToday,
+      gapMs,
+      peerAt,
+      selfAt,
     })
     // 通道回执：断线期间丢过话就先摆在她眼前，别让她对着空气继续说
     const bridgeLines = bridge?.take?.(record) ?? []

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const src = (name) => pathToFileURL(resolve(here, '..', 'src', name)).href
 const { createWake, parseQuietHours, inQuietHours } = await import(src('wake.js'))
-const { proactiveRule } = await import(src('prompts.js'))
+const { proactiveRule, agoOf } = await import(src('prompts.js'))
 
 let pass = 0
 let fail = 0
@@ -111,7 +111,7 @@ function makeConfig(over = {}) {
   const delivered = m.delivered[0]
   check('投递的是对象不是字符串', typeof delivered, 'object')
   check('消息带 content[0].text', typeof delivered?.content?.[0]?.text, 'string')
-  check('消息里能读出「安静了」', delivered?.content?.[0]?.text?.includes('安静了'), true)
+  check('消息里能读出「距上次对话过了」', delivered?.content?.[0]?.text?.includes('距上次对话过了'), true)
   check('消息带 source.kind', delivered?.source?.kind, 'user')
   // 紧接着再 tick：1.5 倍间隔没到，不该再发
   w.tick()
@@ -284,14 +284,72 @@ function makeConfig(over = {}) {
 
 // ── 提示词 ──
 {
-  const groupText = proactiveRule({}, { label: '测试群', silentMin: 32, isGroup: true, now: new Date(2026, 9, 24, 20, 40) })
-  check('提示词带安静时长', groupText.includes('安静了 32 分钟'), true)
+  const nowG = new Date(2026, 9, 24, 20, 40)
+  const groupText = proactiveRule({}, { label: '测试群', silentMin: 32, isGroup: true, now: nowG })
+  check('提示词带真实间隔（不是标签+安静时长）', groupText.includes('距上次对话过了 32 分钟'), true)
+  check('群聊不再带群号标签', groupText.includes('测试群'), false)
   check('提示词带时间段', groupText.includes('晚上（20:40）'), true)
   check('提示词允许不说', groupText.includes('[SILENT]'), true)
-  check('提示词里落了「先发，没回当在忙」', groupText.includes('不用先猜她在忙'), true)
-  const privateText = proactiveRule({}, { label: '私聊', silentMin: 45, isGroup: false, now: new Date(2026, 9, 24, 8, 5) })
-  check('私聊措辞不同', privateText.includes('对方有一阵子没动静'), true)
+  check('提示词里落了「先发，没回当在忙」', groupText.includes('不用先猜'), true)
+  check('群聊对方统称其他人', groupText.includes('其他人在忙'), true)
+
+  const nowP = new Date(2026, 9, 24, 8, 5)
+  const privateText = proactiveRule({}, { label: '私聊', silentMin: 45, isGroup: false, now: nowP })
+  check('私聊措辞不同', privateText.includes('发出去没人应也很正常'), true)
+  check('私聊不再有「对方有一阵子没动静」', privateText.includes('对方有一阵子没动静'), false)
   check('上午时段', privateText.includes('上午（08:05）'), true)
+
+  // ── 双方最后发言时间：谁近谁在前 ──
+  const at = (minsAgo) => nowP.getTime() - minsAgo * 60 * 1000
+  const bothSelfNear = proactiveRule({}, {
+    isGroup: false, silentMin: 10, gapMs: 10 * 60_000, peerAt: at(25), selfAt: at(10), now: nowP,
+  })
+  check('双方都有时列出两个', bothSelfNear.includes('你 10 分钟前说过话') && bothSelfNear.includes('她 25 分钟前说过话'), true)
+  check('自己更近时「你」在前', bothSelfNear.indexOf('你 10 分钟前说过话') < bothSelfNear.indexOf('她 25 分钟前说过话'), true)
+
+  const bothPeerNear = proactiveRule({}, {
+    isGroup: false, silentMin: 5, gapMs: 5 * 60_000, peerAt: at(5), selfAt: at(30), now: nowP,
+  })
+  check('对方更近时「她」在前', bothPeerNear.indexOf('她 5 分钟前说过话') < bothPeerNear.indexOf('你 30 分钟前说过话'), true)
+
+  const onlyPeer = proactiveRule({}, { isGroup: false, silentMin: 20, gapMs: 20 * 60_000, peerAt: at(20), now: nowP })
+  check('只有对方说过话', onlyPeer.includes('她 20 分钟前说过话') && !onlyPeer.includes('你 '), true)
+
+  const onlySelf = proactiveRule({}, { isGroup: false, silentMin: 20, gapMs: 20 * 60_000, selfAt: at(20), now: nowP })
+  check('只有自己说过话', onlySelf.includes('你 20 分钟前说过话') && !onlySelf.includes('她 '), true)
+
+  const neither = proactiveRule({}, { isGroup: false, silentMin: 20, gapMs: 20 * 60_000, now: nowP })
+  check('都没有就不出括号', neither.includes('距上次对话过了 20 分钟，'), true)
+  check('都没有时不含「说过话」', neither.includes('说过话'), false)
+
+  // 群聊里对方是「其他人」
+  const groupBoth = proactiveRule({}, {
+    isGroup: true, silentMin: 10, gapMs: 10 * 60_000, peerAt: at(20), selfAt: at(10), now: nowP,
+  })
+  check('群聊用「其他人」不用「她」', groupBoth.includes('其他人 20 分钟前说过话'), true)
+
+  // 真实间隔覆盖 silentMin（上一轮主动机会会把 silentMin 刷成很小）
+  const realGap = proactiveRule({}, { isGroup: false, silentMin: 5, gapMs: 40 * 60_000, now: nowP })
+  check('文案用真实间隔不用 silentMin', realGap.includes('距上次对话过了 40 分钟'), true)
+
+  // 「仅每日首次」的精简版也要带这行事实
+  const slim = proactiveRule({ proactiveFirstOnly: true }, {
+    isGroup: false, silentMin: 10, gapMs: 10 * 60_000, peerAt: at(25), selfAt: at(10), now: nowP, firstToday: false,
+  })
+  check('精简版仍带双方发言时间', slim.includes('你 10 分钟前说过话'), true)
+  check('精简版仍带「规矩说过了」', slim.includes('主动开口的规矩今天已经跟你说过了'), true)
+}
+
+// ── agoOf：四档边界 ──
+{
+  check('agoOf 59 秒 → 刚刚', agoOf(59_000), '刚刚')
+  check('agoOf 90 秒 → 2 分钟前', agoOf(90_000), '2 分钟前')
+  check('agoOf 59 分钟 → 59 分钟前', agoOf(59 * 60_000), '59 分钟前')
+  check('agoOf 90 分钟 → 2 个小时前', agoOf(90 * 60_000), '2 个小时前')
+  check('agoOf 23 小时 → 23 个小时前', agoOf(23 * 3600_000), '23 个小时前')
+  check('agoOf 25 小时 → 1 天前', agoOf(25 * 3600_000), '1 天前')
+  check('agoOf 负数 → 空串（时间戳在未来/无效时不瞎说）', agoOf(-1000), '')
+  check('agoOf 非数字 → 空串', agoOf('abc'), '')
 }
 
 console.log(`\n通过 ${pass}，失败 ${fail}`)
