@@ -107,9 +107,18 @@ ok('开关关掉时提示词里没有图鉴', () => {
   assert.ok(!p.includes('AI 娘图鉴'))
 })
 
-ok('不传配置时默认带图鉴（内置常识）', () => {
-  const p = buildChatPrompt({}, { isGroup: false })
+// 2026-12-13：图鉴的用途是「群友说到某个 X 娘时别认错人」，私聊里没有群友。
+// 原来这里用 isGroup:false 断言私聊也带，等于钉住了「每轮多带 589 字」。
+ok('不传配置时默认带图鉴（内置常识，群聊场景）', () => {
+  const p = buildChatPrompt({}, { isGroup: true })
   assert.ok(p.includes('AI 娘图鉴'))
+})
+
+// 2026-12-13：私聊不该再带图鉴，这块 589 字在私聊里没有用武之地。
+ok('私聊不带图鉴（那里没有群友）', () => {
+  const p = buildChatPrompt({}, { isGroup: false })
+  assert.ok(!p.includes('AI 娘图鉴'))
+  assert.ok(p.includes('你正在用 QQ'), '别把整段聊天规矩一起误删')
 })
 
 console.log(`\n${passed} 项全部通过 🎉`)

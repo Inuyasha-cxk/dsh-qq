@@ -191,24 +191,24 @@ console.log('两层提示词 · 主人私聊解绑')
 t('主人私聊：允许先提本机的事，不提「工作区」那串禁令', () => {
   const p = buildChatPrompt({}, { isGroup: false, isOwner: true })
   assert.ok(p.includes('你先提也好'), '主人这版得允许它先开口')
-  assert.ok(!p.includes('不要主动去读本机文件'), '主人私聊不该再有这条禁令')
+  assert.ok(!p.includes('不主动去读本机文件'), '主人私聊不该再有这条禁令')
   assert.ok(!p.includes('除非对方先提'), '别提「除非对方先提」这类门槛')
 })
 
 t('非主人私聊：边界原样保留', () => {
   const p = buildChatPrompt({}, { isGroup: false, isOwner: false })
-  assert.ok(p.includes('不要主动去读本机文件'))
-  assert.ok(p.includes('别黏'))
+  assert.ok(p.includes('不主动去读本机文件'))
+  assert.ok(p.includes('除非对方先提'))
 })
 
 t('没有主人语境（不传 isOwner）时按陌生人算', () => {
   const p = buildChatPrompt({}, { isGroup: false })
-  assert.ok(p.includes('不要主动去读本机文件'))
+  assert.ok(p.includes('不主动去读本机文件'))
 })
 
 t('群聊里主人也不放宽：群里是公共场合', () => {
   const p = buildChatPrompt({}, { isGroup: true, isOwner: true })
-  assert.ok(p.includes('不要主动去读本机文件'), '群里主人也不能破边界')
+  assert.ok(p.includes('不主动去读本机文件'), '群里主人也不能破边界')
 })
 
 t('主人私聊允许读弦外之音，且说清「编原话才算越界」', () => {
@@ -302,10 +302,17 @@ t('两条来源都说清了', () => {
   assert.ok(p.includes('qq_send_image'), '图库的图要走原生图片工具发')
 })
 
-t('硬限制仍然按配置拼', () => {
+// 2026-12-13：硬限制（隔几秒 / 一小时几张）不再写进提示词——那是工具自己拦得住的，
+// 被拒绝一次就学会了，写进去纯占地方。
+t('不再把秒数/次数写进提示词', () => {
   const p = faceStrategyRule({ faceSendGapMs: 3000, faceSendMaxPerHour: 6 }, { total: 2, names: ['哼！'] })
-  assert.ok(p.includes('3 秒'))
-  assert.ok(p.includes('一小时最多 6 张'))
+  assert.ok(!p.includes('至少隔'), '不该写间隔秒数')
+  assert.ok(!p.includes('一小时最多'), '不该写每小时上限')
+})
+
+t('保留了「不该发的时候」这条刹车', () => {
+  const p = faceStrategyRule({}, { total: 2, names: ['哼！'] })
+  assert.ok(p.includes('什么时候别发'), '只留油门没有刹车会变成答什么都配图')
 })
 
 console.log(`\n${fail === 0 ? '全部通过 🎉' : '有失败'}  ${pass}/${pass + fail}`)

@@ -199,7 +199,11 @@ export function registerTools(ctx, { client, manager, config, logger, pin, wake,
     description:
       applyTerms(
         '读写自己的事实卡（跨压缩还记得的关键事实：{{owner}}怎么称呼、作息、禁忌、正在做的事）。' +
-          '只有{{owner}}说「记一下」时才用 append 往当前会话那一节加一行；平时不用调 read——事实卡已经在你面前的提示里了。',
+          // 2026-12-13 修：原来写死「平时不用调 read——事实卡已经在你面前的提示里了」。
+          // 事实卡是**按会话目录存在才注入**的（loadFactsFor 读不到就直接返回空串），
+          // 没有卡的会话里这句话是假的 —— 模型会以为自己漏看了、或者把这事当成「我忘事了」。
+          // 改成只说「有就会给」，没有就如实说没有。
+          '只有{{owner}}说「记一下」时才用 append 往当前会话那一节加一行。这张卡有内容时插件会自动放进提示里，没放就是还没卡；想看全文用 read。',
         config,
       ),
     parameters: {
