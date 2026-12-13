@@ -359,7 +359,8 @@ window.__ModuleLoader__.load({
         /* ── 补充提示词 ── */
         h('div', { 'data-qq-sec': '' },
           h('div', { 'data-qq-h': '' }, '补充提示词（追加在内置聊天规矩后面）'),
-          areaField('directPrompt', '私聊补充', { rows: 4 }),
+          areaField('ownerDirectPrompt', '私聊补充 · 主人（留空则用下面那条）', { rows: 4 }),
+          areaField('directPrompt', '私聊补充 · 其他人', { rows: 4 }),
           areaField('groupPrompt', '群聊补充', { rows: 6 })),
 
         /* ── 记忆区 / 工作区 ── */
