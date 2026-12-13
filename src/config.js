@@ -138,6 +138,13 @@ export const ConfigSchema = Schema.object({
   directPrompt: Schema.string()
     .default('')
     .description('私聊时追加到每条投递文字最前面的补充指令（内置聊天规矩在 preset 里，这里放你自己的）'),
+  ownerDirectPrompt: Schema.string()
+    .default('')
+    .description(
+      '私聊对面是主人（ownerIds 里那位）时用的补充指令，盖过 directPrompt；留空就退回 directPrompt，' +
+        '老配置行为不变。2026-12-13 加：私聊不只主人一个人，主人这头可以放宽（本机的事可以主动提、判断弦外之音不算越界），' +
+        '别人那头的边界照旧',
+    ),
   groupPrompt: Schema.string()
     .default('')
     .description('群聊时追加到每条投递文字最前面的补充指令（内置聊天规矩在 preset 里，这里放你自己的）'),

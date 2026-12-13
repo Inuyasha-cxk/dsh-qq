@@ -345,6 +345,12 @@ export class SessionManager {
       owned: attached.owned,
       dir: attached.cwd ?? null,
       lastActive: Date.now(),
+      // 双方「最后一次说话」的时刻，给主动机会那行事实用（见 prompts.js 的 lastTalkLine）。
+      //   lastMessageAt：对方最后发言（含短附和、回复审批/提问，排除 /reset 这类指令）
+      //   lastSelfAt：自己最后发言（正文发送与所有工具外发都汇到 index.js 的 noteSelfSaid）
+      // 不落盘：重启 / 闲置回收后为 null，那时文案就不提这一句，等出现第一条消息自然补上。
+      lastMessageAt: null,
+      lastSelfAt: null,
       busy: 0,
       queue: Promise.resolve(),
       history: [],

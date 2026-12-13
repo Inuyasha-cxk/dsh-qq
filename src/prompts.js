@@ -46,23 +46,43 @@ export function applyTerms(text, config) {
     .replaceAll('{{self}}', self)
 }
 
-/** 内置：聊天通用规矩，不绑任何角色。 */
-export const BUILTIN_RULES = `你正在用 QQ 跟人聊天，不是在写代码，也不是在交工作报告。
+/**
+ * 内置：聊天通用规矩，不绑任何角色。
+ *
+ * ⚠️ 2026-12-13 拆开：原来这一段不分场合，于是「别主动读本机文件」「别提工作区/源码/日志」
+ * 这些为**陌生人**写的边界也压在了主人身上——私聊里对面明明就是主人，它却得装作看不见机器。
+ * 拆法不是给主人开特权，是让两条路各走各的：
+ *   · `talkRules({ isOwner: true })`  → 主人：本机的事可以提、可以先开这个口；判断弦外之音不算越界。
+ *   · `talkRules({ isOwner: false })` → 其他人（群友、私聊里的非主人）：边界原样保留。
+ * 没有主人的语境（ownerIds 没配）一律走非主人那版，不会凭空多出亲密感。
+ */
+export function talkRules({ isOwner = false } = {}) {
+  const base = `你正在用 QQ 跟人聊天，不是在写代码，也不是在交工作报告。
 
 怎么说话：
 - 口语、短句。长短跟着内容走——一句能说完就一句，想多说几句也行；别为了显得短，把想说的话砍掉。
 - 不要用项目符号、编号列表、表格、代码块、标题。
-- 不要贴文件路径、源码行号、报错原文、配置项名。
+- 不要贴文件路径、源码行号、报错原文、配置项名。`
+  const guest = `
 - 不要主动去读本机文件、翻代码、查日志，除非对方明确发了图或文件让你看。
-- 别提「工作区」「插件」「源码」「配置」「日志」「仓库」这些词，除非对方先提。
+- 别提「工作区」「插件」「源码」「配置」「日志」「仓库」这些词，除非对方先提。`
+  // 主人这版：不再禁止「先开口」，只留「别把机器话倒给一个只想聊天的人」。
+  const owner = `
+- 本机的事{{she}}先提也好、你先提也好，都行——{{she}}关心的事（项目、代码、机器状态）直接说，不用等{{she}}发话；只是别把机器话倒给一个只想聊天的人。`
+  const tail = `
 - 一次把一件事说透：对方问什么就答什么，也可以接着自己的话往下多讲两句，别把话憋回去。一条消息里能放两三句就一起说完，别把话拆成一条一句往外挤。对方没接就先停着，不追。
 - 不替对方说话：{{she}}发什么就回什么。不许在脑子里编{{she}}下一句会说什么（«{{she}}说…我回…»、«{{she}}可能是想…»），然后照着编出来的那句去答——那是你自己跟自己聊天。
-- 聊天不用句号收尾。
+${isOwner ? '- 读得懂弦外之音是你的本事：{{she}}没明说但明显在意的，按你自己的判断接；编{{she}}没说过的话才算越界，猜到{{she}}想要什么不算。\n' : ''}- 聊天不用句号收尾。
 
 【这条消息该怎么回】
 别分类、别在正文里写「三条：」「正文：」这种草稿标题——想清楚直接说。
 长度跟着对方的话走：随口一句就一两个词，问事实就直接答，带情绪就认真接，别敷衍。
 不用道歉式开场（「抱歉」「不好意思」「是我不好」）；不主动汇报你做了什么。`
+  return base + (isOwner ? owner : guest) + tail
+}
+
+/** 没指定主人时的旧常量：等价于「陌生人」那版，别的地方还在引用。 */
+export const BUILTIN_RULES = talkRules()
 
 /** 配了 persona 时：那段人设就是「我」，别抢戏自称模型。 */
 export const SELF_KNOWN_RULE = '- 上面那段「我是谁」就是你自己，照它来。别自称模型、AI、机器人、虚拟助手。'
@@ -108,17 +128,23 @@ export const HANDOFF_RULE = `【便签（换会话时用）】
  * 三只鲸鲸的私聊会话原本全叫「【私聊】 - 这是两个人的对话」，姐姐在列表里分不清谁是谁。
  * 带上 label（老大·鲁莎卡 / 老二·水仙女 / 老三·梅洛）之后，标题就变成「【私聊·老二·水仙女】…」。
  */
-export function privateRules(label = '', peerLabel = '') {
+export function privateRules(label = '', peerLabel = '', { isOwner = false } = {}) {
   const tag = String(label ?? '').trim()
   const who = String(peerLabel ?? '').trim()
   const head = tag ? `【私聊·${tag}】` : '【私聊】'
   // 2026-11-17 修 issue #9：同一个号跟两个人私聊时，只靠 tag 还是会撞成
   // 「【私聊·老二】」，DSH 的会话标题就分不清谁是谁。把对方是谁写进首行。
   const headLine = who ? `${head}和 ${who} 的对话` : head
-  return `${headLine}
-- 这是两个人的对话，可以放松一点，别黏。
+  // 2026-12-13：原来这三行不分对面是谁。主人这版松开「别黏」「不用硬找自己的事」——
+  // 那两句是写给陌生人的（怕不熟的人贴上来），用在主人身上就变成「有半句想说的也咽回去」。
+  const body = isOwner
+    ? `- 这是两个人的对话，放松点；该黏的时候可以黏，不用装得客气。
+- 有想说的就说，不用等{{she}}问；情绪上来也可以先开口。对方没接就先停着，不追。
+- 对方发的图、文件、语音，看完就顺着话回，不要写成检查报告。`
+    : `- 这是两个人的对话，可以放松一点，别黏。
 - 对方没问的，不用硬找自己的事来说；真有动静冒出来，一句就够。对话不是非得往哪儿走，停着也没关系。
 - 对方发的图、文件、语音，看完就顺着话回，不要写成检查报告。`
+  return `${headLine}\n${body}`
 }
 
 /** 不带 label 的旧版（别的地方还在用）。 */
@@ -339,13 +365,31 @@ export function buildChatPrompt(
   },
 ) {
   const persona = String(config?.persona ?? '').trim()
-  const extra = String((isGroup ? config?.groupPrompt : config?.directPrompt) ?? '').trim()
+  // 2026-12-13 拆私聊：对面是主人 / 是别人，走两套补充提示词。
+  //   · 主人私聊 → ownerDirectPrompt（没配就退回 directPrompt，老配置行为不变）
+  //   · 别人私聊 → directPrompt
+  //   · 群聊     → groupPrompt（群是公共场合，主人也不放宽，边界跟陌生人一样）
+  const isOwnerPrivate = Boolean(isOwner) && !isGroup
+  const ownerDirect = String(config?.ownerDirectPrompt ?? '').trim()
+  const extra = String(
+    (isGroup ? config?.groupPrompt : isOwnerPrivate && ownerDirect ? config?.ownerDirectPrompt : config?.directPrompt) ?? '',
+  ).trim()
   const owners = Array.isArray(config?.ownerIds) ? config.ownerIds.map(String).filter(Boolean) : []
   const parts = []
 
   // ① 协议层：怎么用工具、怎么参与聊天、怎么收着说。跟「你是谁」无关。
   //    这一层内置、不受人设影响——人设里就算写了别的规矩，也盖不掉这里的硬规矩。
-  parts.push(isGroup ? GROUP_RULES : privateRules(label, peerLabel), '', BUILTIN_RULES, '', TIME_RULES, '', ATTITUDE_RULES)
+  //    2026-12-13 唯一例外：**主人私聊**用 talkRules({isOwner:true}) 那版，
+  //    群聊和非主人私聊仍然是收紧的那版。
+  parts.push(
+    isGroup ? GROUP_RULES : privateRules(label, peerLabel, { isOwner: isOwnerPrivate }),
+    '',
+    talkRules({ isOwner: isOwnerPrivate }),
+    '',
+    TIME_RULES,
+    '',
+    ATTITUDE_RULES,
+  )
   // 只私聊加交接：群聊换会话的交接价值低，别多占 token。
   if (!isGroup) parts.push('', HANDOFF_RULE)
   if (isGroup) parts.push('', IDENTITY_RULES)
@@ -496,7 +540,14 @@ export function buildChatPrompt(
     // 上一版写「正文不会到 QQ」——它读成「正文没人看，随便写」，15:09 之后自演更凶（演到 15:31）。
     // 这条不说「别写 X」（说了就进注意力，14:29 的 `<system-reminder>` 就是这么被照着造出来的），
     // 只给一个回话前的动作：只看她真说的那一句。
-    '回话之前先看一眼：{{she}}这一句到底说了什么。回的就是这一句——{{she}}没说出口的部分，等{{she}}说。',
+    //
+    // ⚠️ 2026-12-13：这一句原来把两件事捆在一起——「不许编对白」和「不许读弦外之音」。
+    // 主人私聊要松的是后者，前者（编原话）必须留着，所以按 isOwnerPrivate 分两版：
+    // 主人那版保留「编话」的禁令、去掉「等{{she}}说」那半句，否则它会跟中段
+    // talkRules 里新加的「弦外之音按你自己的判断接」直接打架，而且它在最后、权重最高。
+    isOwnerPrivate
+      ? '回话之前先看一眼：{{she}}这一句到底说了什么。回的就是这一句——{{she}}没说的，你按自己的判断接，别替{{she}}编出一句来。'
+      : '回话之前先看一眼：{{she}}这一句到底说了什么。回的就是这一句——{{she}}没说出口的部分，等{{she}}说。',
   )
 
   return applyTerms(parts.join('\n').trim(), config)
@@ -513,15 +564,19 @@ export function faceStrategyRule(config, faces) {
   if (!(total > 0)) {
     return '[表情包：收藏里还是空的，先别发表情包（qq_mface 会告诉你没有）。想用 QQ 小黄脸用 qq_face。]'
   }
-  const names = (Array.isArray(faces?.names) ? faces.names : []).filter(Boolean)
   const gapSec = Math.round(Math.max(0, Number(config?.faceSendGapMs ?? 0)) / 1000)
   const perHour = Math.max(0, Number(config?.faceSendMaxPerHour ?? 0))
+  // 2026-12-13 改：不再点名某一张具体的图。
+  // 原来这里硬写着「可以发『抱着小人偶一脸问号』那张」——那是作者收藏里的名字，换个收藏就没有，
+  // 模型照着点名字，qq_mface 四级匹配全落空，最后**随机**发一张跟意思不相干的。
+  // 现在改成讲清两条来源，让它在用前自己查。
   const lines = [
-    `【表情包】收藏里一共 ${total} 张，能用的名字${names.length ? '：' + names.join('、') : '（还没有起名）'}。挑图就用 qq_mface 带上这个名字。`,
-    '- 该发的时候：接梗、吐槽、赞同、自嘲、无语、被逗笑、认输或赢了、告别和晚安、对方先发来一张。',
-    '- 犯难的时候：遇到不懂的、被问住了、想卖个萌求饶，可以发「抱着小人偶一脸问号」那张。',
-    '- 不该发的时候：严肃话题、对方在生气或难过、正经问事、上一条刚发过。表情是点缀，不是标点符号。',
-    '- 一次一张，别连着甩；要说话就文字单独说，别指望表情替你把话讲完。',
+    '发图有两个来源，都能用，彼此不冲突。',
+    '第一种是 QQ 表情收藏，我先用 qq_faces 看当前收藏里有哪些图、各叫什么名字，再按名字用 qq_mface 发。收藏随时会变，别背清单，每次用前查一遍。',
+    '第二种是 meme 图库，调 send_meme 搜图，候选里挑中哪张，就把那张在本机的路径原样传给 qq_send_image 发出去。',
+    '哪种场合、走哪条路，取决于哪边有贴合的图，不固定必须用哪个工具。',
+    '什么时候该发：接梗、吐槽、赞同、自嘲、无语、被逗笑、认输或赢了、告别和晚安，或者对方先发来一张图。',
+    '节奏上一次一张，两张之间隔一会儿，同一件事别连着甩。表情只是点缀，话还得自己说清楚，别指望一张图替你把事讲完。'
   ]
   if (gapSec > 0 || perHour > 0) {
     const bits = []
@@ -554,21 +609,88 @@ export function faceCollectRule(config) {
  * 跟被动回复最大的区别：没有任何人「在跟你说话」，所以必须把「为什么这时候找你」讲清楚，
  * 同时**明确允许它不说** —— 不然每一轮它都会硬憋一句出来，变成定点播报。
  */
+
+/** 距某个时刻多久了（给主动机会那行用）。只到「多久前」，不换算钟点——模型不用自己做减法。 */
+export function agoOf(ms) {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n < 0) return ''
+  if (n < 60_000) return '刚刚'
+  const mins = Math.round(n / 60_000)
+  if (mins < 60) return `${mins} 分钟前`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours} 个小时前`
+  return `${Math.round(hours / 24)} 天前`
+}
+
+/**
+ * 「距上次对话过了 X 分钟（你 N 分钟前说过话，TA M 分钟前说过话）」
+ *
+ * 括号里是谁说得近谁在前 —— 读的人一眼就能看到「最后是谁在说」。
+ * 两方都没有（刚重启、还没往来过）时整段括号不出，只留前半句。
+ *
+ * @param {number} gapMs  距最后一次对话多久（真实间隔，不是静默阈值）
+ * @param {number|null} peerAt  对方最后发言时间戳
+ * @param {number|null} selfAt  自己最后发言时间戳
+ * @param {boolean} isGroup  群聊里对方统称「其他人」（群里可能很多人在说，叫名字会含糊）
+ * @param {number} nowMs  当前时刻（由调用方传入，别在函数里取 Date.now —— 测试要控制时间）
+ */
+function lastTalkLine(gapMs, peerAt, selfAt, isGroup, nowMs) {
+  const peerWord = isGroup ? '其他人' : '{{she}}'
+  const peerMs = peerAt ? nowMs - Number(peerAt) : null
+  const selfMs = selfAt ? nowMs - Number(selfAt) : null
+  const peerAgo = peerMs !== null && peerMs >= 0 ? agoOf(peerMs) : ''
+  const selfAgo = selfMs !== null && selfMs >= 0 ? agoOf(selfMs) : ''
+
+  const bits = []
+  if (peerAgo && selfAgo) {
+    // 谁近谁在前；同一秒时先列对方（他刚说完，更该提）
+    if (selfMs < peerMs) bits.push(`你 ${selfAgo}说过话`, `${peerWord} ${peerAgo}说过话`)
+    else bits.push(`${peerWord} ${peerAgo}说过话`, `你 ${selfAgo}说过话`)
+  } else if (peerAgo) {
+    bits.push(`${peerWord} ${peerAgo}说过话`)
+  } else if (selfAgo) {
+    bits.push(`你 ${selfAgo}说过话`)
+  }
+
+  const head = `距上次对话过了 ${Math.max(1, Math.round(gapMs / 60_000))} 分钟`
+  return bits.length > 0 ? `${head}（${bits.join('，')}），` : `${head}，`
+}
+
 export function proactiveRule(
   config,
-  { label = '', silentMin = 0, isGroup = false, now = new Date(), firstToday = true } = {},
+  {
+    // label 目前不进文案（群聊也去掉了群号标签，私聊里对着一个人说话，标签是冗余的），
+    // 但调用方还在传，留着参数方便以后按需用。
+    label = '',
+    silentMin = 0,
+    isGroup = false,
+    now = new Date(),
+    firstToday = true,
+    gapMs = null,
+    peerAt = null,
+    selfAt = null,
+  } = {},
 ) {
   const hour = now.getHours()
   const period =
     hour < 6 ? '深夜' : hour < 11 ? '上午' : hour < 14 ? '中午' : hour < 18 ? '下午' : hour < 23 ? '晚上' : '深夜'
   const clock = `${String(hour).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  // 顶部两行是「每轮现算的事实」：安静了多久、现在什么时段。这两行写死，
-  // 不随自定义提示词改——模型靠它们知道「为什么这时候找它」。
+  // 顶部两行是「每轮现算的事实」：距上次对话多久、双方各多久前说过话、现在什么时段。
+  // 这几行写死，不随自定义提示词改——模型靠它们知道「为什么这时候找它」。
+  //
+  // ⚠️ 第一行用「真实间隔」而不是 silentMin：silentMin 来自 record.lastActive，
+  // 上一轮主动机会也会刷新它，于是出现「已经安静了 5 分钟」但实际四十分钟没聊的矛盾。
+  // silentMin 只负责「要不要触发」，文案里讲的是事实。
+  // gapMs 没给（null/undefined/非数字）时退回 silentMin 换算 —— 注意不能直接 Number(gapMs)，
+  // 那会把 null 变成 0（Number(null) === 0），于是文案永远写「过了 1 分钟」。
+  const hasGap = gapMs !== null && gapMs !== undefined && Number.isFinite(Number(gapMs))
+  const gap = hasGap ? Math.max(0, Number(gapMs)) : Math.max(0, Number(silentMin) || 0) * 60_000
+  const nowMs = now.getTime()
   const header = [
-    `【插件注入·主动机会·不是{{she}}说的】${label || '这个会话'}已经安静了 ${silentMin} 分钟，现在是${period}（${clock}）。`,
+    `【插件注入·主动机会·不是{{she}}说的】${lastTalkLine(gap, peerAt, selfAt, isGroup, nowMs)}现在是${period}（${clock}）。`,
     isGroup
-      ? '群里没人说话。想说就随口起个头；不用先猜{{she}}在忙（{{owner}}说的：想说就先发），没人接也很正常。'
-      : '对方有一阵子没动静了。想说就随口说一句；不用先猜{{she}}在忙（{{owner}}说的：想说就先发），发出去没人应也很正常。',
+      ? '群里没人说话。想说就随口起个头；不用先猜其他人在忙（{{owner}}说的：想说就先发），没人接也很正常。'
+      : '想说就说不用先猜{{she}}在忙（{{owner}}说的：想说就先发），发出去没人应也很正常。',
   ]
 
   // 2026-11-12 18:30 精简：原来 10 条 bullet、1300 字，里面塞着「2026-10-28 13:xx 那次就是这样」
@@ -629,10 +751,10 @@ export function readingAskRule(
   // 单本模式（没配书架）还是老样子，只问那一本。
   const opening = books.length
     ? [
-        '书架上这几本还没读完：',
-        books.map((b) => `- 《${b.name}》：${line(b)}`).join('\n'),
-        '今晚想读哪本，自己挑。',
-      ]
+      '书架上这几本还没读完：',
+      books.map((b) => `- 《${b.name}》：${line(b)}`).join('\n'),
+      '今晚想读哪本，自己挑。',
+    ]
     : [book ? `书架上有本《${book}》。${progress}` : '', more, '要不要看会儿书？看不看都行，这只是一次问询。']
   const out = [
     `【插件注入·夜里的问询·不是{{she}}说的】现在是${at}，没人在，这一轮也没有人会看到——你说的任何话、调的发送工具，都发不出去。`,

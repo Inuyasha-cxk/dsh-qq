@@ -16,6 +16,7 @@ import {
   SELF_KNOWN_RULE,
   ANON_RULE,
   BUILTIN_RULES,
+  faceStrategyRule,
   GROUP_RULES,
   PRIVATE_RULES,
   privateRules,
@@ -83,17 +84,21 @@ t('事实卡在人设之前（事在协议后面、性格前面）', () => {
   assert.ok(iFacts > 0 && iPersona > iFacts)
 })
 
-t('表情包在最后', () => {
+t('表情包在人设之后、贴近末尾', () => {
   const p = buildChatPrompt(
     { persona: PERSONA },
     { isGroup: false, faces: { total: 3, names: ['猫猫', '问号', '晚安'] } },
   )
-  const iFace = p.indexOf('【表情包】')
+  // 2026-12-13 两处修：
+  //   ① 表情包那段去掉了 `【表情包】` 标题头，改成正文开头「发图有两个来源」，锚点跟着换；
+  //   ② 原来断言 `p.length - iFace < 900`，名义是「表情包在最后」，实际测的是「尾巴够短」——
+  //      表情包本来就不是最后一块，后面还有 `【发出去之前】`（约 800 字）。旧文案短才侥幸通过。
+  //      现在按真实结构断言：人设 → 表情包 → 收尾的【发出去之前】。
+  const iFace = p.indexOf('发图有两个来源')
   const iPersona = p.indexOf(PERSONA)
-  assert.ok(iFace > iPersona)
-  assert.ok(p.slice(iFace).indexOf('【') === 0 || true)
-  // 表情包后面不该还有别的大段
-  assert.ok(p.length - iFace < 900)
+  const iTail = p.indexOf('【发出去之前】')
+  assert.ok(iFace > iPersona, '表情包要在人设之后')
+  assert.ok(iTail > iFace, '收尾那一块要在表情包之后（它才是最后一块）')
 })
 
 t('群聊没人设时也不会把 ANON 挤到中间', () => {
@@ -180,6 +185,60 @@ t('groupPrompt 落在人设之前', () => {
   assert.ok(p.indexOf('别聊政治') < p.indexOf(PERSONA))
 })
 
+// 2026-12-13：私聊拆成「主人 / 其他人」两套。私聊不只有主人一个人，
+// 原来那套「别主动读本机文件、别提工作区」是给陌生人写的，压主人身上就成了绑手。
+console.log('两层提示词 · 主人私聊解绑')
+t('主人私聊：允许先提本机的事，不提「工作区」那串禁令', () => {
+  const p = buildChatPrompt({}, { isGroup: false, isOwner: true })
+  assert.ok(p.includes('你先提也好'), '主人这版得允许它先开口')
+  assert.ok(!p.includes('不要主动去读本机文件'), '主人私聊不该再有这条禁令')
+  assert.ok(!p.includes('除非对方先提'), '别提「除非对方先提」这类门槛')
+})
+
+t('非主人私聊：边界原样保留', () => {
+  const p = buildChatPrompt({}, { isGroup: false, isOwner: false })
+  assert.ok(p.includes('不要主动去读本机文件'))
+  assert.ok(p.includes('别黏'))
+})
+
+t('没有主人语境（不传 isOwner）时按陌生人算', () => {
+  const p = buildChatPrompt({}, { isGroup: false })
+  assert.ok(p.includes('不要主动去读本机文件'))
+})
+
+t('群聊里主人也不放宽：群里是公共场合', () => {
+  const p = buildChatPrompt({}, { isGroup: true, isOwner: true })
+  assert.ok(p.includes('不要主动去读本机文件'), '群里主人也不能破边界')
+})
+
+t('主人私聊允许读弦外之音，且说清「编原话才算越界」', () => {
+  const p = buildChatPrompt({}, { isGroup: false, isOwner: true })
+  assert.ok(p.includes('弦外之音'))
+  assert.ok(p.includes('编{{she}}没说过的话才算越界') || p.includes('才算越界'))
+})
+
+t('ownerDirectPrompt 盖过 directPrompt；没配就退回 directPrompt', () => {
+  const withOwner = buildChatPrompt(
+    { directPrompt: '【别人版】', ownerDirectPrompt: '【主人版】' },
+    { isGroup: false, isOwner: true },
+  )
+  assert.ok(withOwner.includes('【主人版】'))
+  assert.ok(!withOwner.includes('【别人版】'))
+
+  const guest = buildChatPrompt(
+    { directPrompt: '【别人版】', ownerDirectPrompt: '【主人版】' },
+    { isGroup: false, isOwner: false },
+  )
+  assert.ok(guest.includes('【别人版】'))
+  assert.ok(!guest.includes('【主人版】'))
+
+  const fallback = buildChatPrompt(
+    { directPrompt: '【别人版】', ownerDirectPrompt: '' },
+    { isGroup: false, isOwner: true },
+  )
+  assert.ok(fallback.includes('【别人版】'), '没配主人版要退回 directPrompt，老配置行为不变')
+})
+
 console.log('出口 · [SILENT] 标记')
 t('整条就是 [SILENT] 时剥成空串', () => {
   assert.equal(stripSilentMark('[SILENT]'), '')
@@ -208,6 +267,45 @@ t('中文写法 [静默] / ［静默］ 也剥掉（2026-11-06 12:28 那条）',
 t('「静默」两个字不带括号时不算标记', () => {
   assert.equal(hasSilentMark('静默时段不主动开口'), false)
   assert.equal(stripSilentMark('静默时段不主动开口'), '静默时段不主动开口')
+})
+
+// 2026-12-13：收尾那句原来把「不许编对白」和「不许读弦外之音」捆在一起，
+// 跟中段 talkRules 的「弦外之音按你自己的判断接」直接打架，而且它在最后、权重最高。
+console.log('两层提示词 · 收尾不打架')
+t('主人私聊收尾：不要求「没说出口的等他说」', () => {
+  const p = buildChatPrompt({}, { isGroup: false, isOwner: true })
+  assert.ok(!p.includes('没说出口的部分，等'), '主人版不该再让 agent 干等')
+  assert.ok(p.includes('别替{{she}}编出一句来') || p.includes('别替'), '编原话的禁令仍要留着')
+})
+
+t('非主人私聊收尾：保持原样', () => {
+  const p = buildChatPrompt({}, { isGroup: false, isOwner: false })
+  assert.ok(p.includes('没说出口的部分，等'))
+})
+
+// 2026-12-13：收藏里没有「抱着小人偶一脸问号」这张，提示词却点名让它发，
+// qq_mface 四级匹配全落空 → 随机发一张不相干的图。
+// 2026-12-13：原来这里硬点名「抱着小人偶一脸问号」——作者收藏里的名字，
+// 换个收藏就没有，qq_mface 四级匹配全落空 → 随机发一张不相干的图。
+// 现在不点名任何一张，改成讲清两条来源（QQ 收藏 / meme 图库）。
+console.log('表情包 · 两条来源，不点名具体图')
+t('不再点名任何具体的图', () => {
+  const p = faceStrategyRule({}, { total: 2, names: ['哼！', '求求了'] })
+  assert.ok(!p.includes('抱着小人偶一脸问号'), '不该点名某一张具体的图')
+})
+
+t('两条来源都说清了', () => {
+  const p = faceStrategyRule({}, { total: 2, names: ['哼！'] })
+  assert.ok(p.includes('qq_faces'), 'QQ 收藏那条路要写出来')
+  assert.ok(p.includes('qq_mface'))
+  assert.ok(p.includes('send_meme'), 'meme 图库那条路要写出来')
+  assert.ok(p.includes('qq_send_image'), '图库的图要走原生图片工具发')
+})
+
+t('硬限制仍然按配置拼', () => {
+  const p = faceStrategyRule({ faceSendGapMs: 3000, faceSendMaxPerHour: 6 }, { total: 2, names: ['哼！'] })
+  assert.ok(p.includes('3 秒'))
+  assert.ok(p.includes('一小时最多 6 张'))
 })
 
 console.log(`\n${fail === 0 ? '全部通过 🎉' : '有失败'}  ${pass}/${pass + fail}`)

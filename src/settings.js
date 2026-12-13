@@ -45,6 +45,7 @@ export const OVERRIDABLE = [
   'ownerPronoun',
   'selfTerm',
   'directPrompt',
+  'ownerDirectPrompt',
   'groupPrompt',
   // 工作区与记忆
   'workspaceRoot',
